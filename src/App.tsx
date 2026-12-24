@@ -37,9 +37,9 @@ export const App: React.FC = () => {
           </span>
           <div className="crest-titles">
             <span className="crest-name">IPL Beta Auction</span>
-            <span className="crest-chapter-morph">War Room · Neeraj Yadav</span>
+            <span className="crest-chapter-morph">Cricket Arena · Neeraj Yadav</span>
           </div>
-          <span className="nav-code">BETA · WAR ROOM</span>
+          <span className="nav-code">BETA EDITION</span>
         </div>
 
         <div className="top-actions">
@@ -63,8 +63,8 @@ export const App: React.FC = () => {
                   </div>
                 </div>
                 <p>
-                  <strong>IPL Beta Auction</strong> — Designed, architected, and engineered by Neeraj Yadav with
-                  MongoDB Atlas, Socket.IO real-time rooms, 2025 IPL rules &amp; venue physics.
+                  <strong>IPL Beta Auction</strong> — Crafted and engineered by Neeraj Yadav for live multiplayer
+                  IPL auctions, 2025 squad rules &amp; stadium match physics.
                 </p>
                 <div className="creator-popover-foot">
                   <Award size={12} />
@@ -106,7 +106,7 @@ export const App: React.FC = () => {
       />
 
       <footer className="ipl-copyright-footer">
-        <span>IPL BETA AUCTION · MULTIPLAYER CRICKET WAR ROOM</span>
+        <span>IPL BETA AUCTION · LIVE MULTIPLAYER CRICKET ARENA</span>
         <span>© 2026 Neeraj Yadav — Designed &amp; Built by Neeraj Yadav. All Rights Reserved.</span>
       </footer>
     </div>

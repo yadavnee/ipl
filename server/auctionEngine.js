@@ -217,6 +217,7 @@ export async function createAuctionRoom(
     teamCount = 10,
     auctionFormat = 'mega',
     turboPool = false,
+    allowAiBots = false,
     allowMindGames = true,
     isPrivate = true,
     passcode = '',
@@ -229,7 +230,8 @@ export async function createAuctionRoom(
     roomCode = generateRoomCode();
   }
 
-  const count = Math.min(10, Math.max(4, Number(teamCount) || 10));
+  const aiEnabled = Boolean(allowAiBots);
+  const count = Math.min(10, Math.max(2, Number(teamCount) || 10));
   const resolvedFormat = turboPool ? 'short' : ['mega', 'mini', 'short'].includes(auctionFormat) ? auctionFormat : 'mega';
   const selectedPool = IPL_FRANCHISES.slice(0, count);
   if (!selectedPool.some((f) => f.short === franchiseCode)) {
@@ -255,7 +257,7 @@ export async function createAuctionRoom(
           squad.push({ ...rp, price: rp.base, retained: true });
         }
       }
-    } else {
+    } else if (aiEnabled) {
       const aiIcon = RETENTION_POOL.find((p) => p.team === f.short && !retainedSet.has(p.id));
       if (aiIcon) {
         squad.push({ ...aiIcon, price: aiIcon.base, retained: true });
@@ -270,7 +272,7 @@ export async function createAuctionRoom(
       color: f.color,
       homeVenue: f.homeVenue,
       ownerClientId: isHost ? hostClientId : null,
-      ownerName: isHost ? hostName : `${f.short} AI`,
+      ownerName: isHost ? hostName : aiEnabled ? `${f.short} AI` : 'Open Seat',
       isHuman: isHost,
       purse,
       rtmLeft,
@@ -293,6 +295,9 @@ export async function createAuctionRoom(
 
   const roomDoc = {
     roomCode,
+    hostClientId: hostClientId || null,
+    hostName: String(hostName || 'Host').trim() || 'Host',
+    allowAiBots: aiEnabled,
     isPrivate: Boolean(isPrivate),
     hasPasscode: Boolean(cleanPasscode),
     passcode: cleanPasscode,
@@ -311,7 +316,7 @@ export async function createAuctionRoom(
     sealedBids: {}, // { [franchiseShort]: amount } for current lot
     frozenUntil: null,
     frozenBy: null,
-    commentary: `${hostName} opened War Room ${roomCode}. Waiting for friends or ready to start!`,
+    commentary: `${hostName} opened ${aiEnabled ? 'Friends + AI' : 'Friends-Only (No AI)'} War Room ${roomCode}. Waiting for Creator to start!`,
     franchises,
     trades: [],
     season: {
@@ -353,6 +358,17 @@ export async function joinAuctionRoom(db, { roomCode, playerName = 'Friend', cli
     return sanitizeRoomForClient(room);
   }
 
+  if (room.status !== 'lobby' && !existing) {
+    if (room.allowAiBots === false) {
+      if (franchiseCode) {
+        const err = new Error('Auction already started in Friends-Only (No AI) mode. Watching live as spectator.');
+        err.status = 409;
+        throw err;
+      }
+      return sanitizeRoomForClient(room);
+    }
+  }
+
   let target = franchiseCode
     ? room.franchises.find((f) => f.short === franchiseCode && (!f.isHuman || f.ownerClientId === clientId))
     : room.franchises.find((f) => !f.isHuman);
@@ -388,7 +404,7 @@ export async function joinAuctionRoom(db, { roomCode, playerName = 'Friend', cli
         $set: {
           'franchises.$.isHuman': false,
           'franchises.$.ownerClientId': null,
-          'franchises.$.ownerName': `${existing.short} AI`,
+          'franchises.$.ownerName': room.allowAiBots ? `${existing.short} AI` : 'Open Seat',
         },
       }
     );
@@ -399,19 +415,75 @@ export async function joinAuctionRoom(db, { roomCode, playerName = 'Friend', cli
   return sanitizeRoomForClient(updated);
 }
 
-export async function startRoomAuction(db, roomCode) {
-  const room = await db.collection('auction_rooms').findOne({ roomCode });
+export async function updateRoomLobbyConfig(db, { roomCode, clientId = null, allowAiBots }) {
+  const code = String(roomCode || '').trim().toUpperCase();
+  const room = await db.collection('auction_rooms').findOne({ roomCode: code });
+  if (!room) throw new Error('Room not found');
+  if (room.status !== 'lobby') {
+    const err = new Error('Room mode can only be changed before starting the auction.');
+    err.status = 400;
+    throw err;
+  }
+  if (room.hostClientId && clientId && room.hostClientId !== clientId) {
+    const err = new Error(`Only Room Creator (${room.hostName || 'Host'}) can change AI settings.`);
+    err.status = 403;
+    throw err;
+  }
+
+  const nextAi = Boolean(allowAiBots);
+  const nextFranchises = room.franchises.map((f) => {
+    if (f.isHuman) return f;
+    return {
+      ...f,
+      ownerName: nextAi ? `${f.short} AI` : 'Open Seat',
+    };
+  });
+
+  const updated = await db.collection('auction_rooms').findOneAndUpdate(
+    { roomCode: code, status: 'lobby' },
+    {
+      $set: {
+        allowAiBots: nextAi,
+        franchises: nextFranchises,
+        commentary: nextAi
+          ? 'Host enabled AI War Rooms for unclaimed seats.'
+          : 'Host switched to Strict Friends-Only Mode — ZERO AI bots will enter!',
+        updatedAt: new Date().toISOString(),
+      },
+      $inc: { version: 1 },
+    },
+    { returnDocument: 'after' }
+  );
+  return sanitizeRoomForClient(updated);
+}
+
+export async function startRoomAuction(db, roomCode, clientId = null) {
+  const code = String(roomCode || '').trim().toUpperCase();
+  const room = await db.collection('auction_rooms').findOne({ roomCode: code });
   if (!room) throw new Error('Room not found');
   if (room.status === 'live') return sanitizeRoomForClient(room);
+
+  if (room.hostClientId && clientId && room.hostClientId !== clientId) {
+    const err = new Error(`Only Room Creator (${room.hostName || 'Host'}) can start the auction.`);
+    err.status = 403;
+    throw err;
+  }
+
+  let activeFranchises = room.franchises;
+  if (room.allowAiBots === false) {
+    const humansOnly = room.franchises.filter((f) => f.isHuman);
+    activeFranchises = humansOnly.length > 0 ? humansOnly : [room.franchises[0]];
+  }
 
   const firstLot = room.lots[0];
   const clockEndsAt = new Date(Date.now() + 12000).toISOString();
 
   const updated = await db.collection('auction_rooms').findOneAndUpdate(
-    { roomCode, status: 'lobby' },
+    { roomCode: code, status: 'lobby' },
     {
       $set: {
         status: 'live',
+        franchises: activeFranchises,
         lotIndex: 0,
         currentBid: firstLot.base,
         highestBidder: null,
@@ -419,7 +491,7 @@ export async function startRoomAuction(db, roomCode) {
         paused: false,
         rtmPending: null,
         sealedBids: {},
-        commentary: `Auctioneer: Welcome to the floor! Lot #1 ${firstLot.name} opens at ₹${firstLot.base.toFixed(2)} Cr.`,
+        commentary: `Auctioneer: ${activeFranchises.length}-Team ${room.allowAiBots ? '' : 'Friends-Only '}Floor LIVE! Lot #1 ${firstLot.name} opens at ₹${firstLot.base.toFixed(2)} Cr.`,
         updatedAt: new Date().toISOString(),
       },
       $inc: { version: 1 },
@@ -427,7 +499,12 @@ export async function startRoomAuction(db, roomCode) {
     { returnDocument: 'after' }
   );
 
-  await recordAuctionEvent(db, roomCode, 'AUCTION_STARTED', `Live auction started with ${room.lots.length} players`);
+  await recordAuctionEvent(
+    db,
+    code,
+    'AUCTION_STARTED',
+    `Live auction started with ${activeFranchises.length} team(s)${room.allowAiBots ? '' : ' (Friends Only · No AI)'} & ${room.lots.length} players`
+  );
   return sanitizeRoomForClient(updated || room);
 }
 
@@ -1016,6 +1093,18 @@ export async function executePostAuctionTrade(db, { roomCode, fromShort, toShort
 }
 
 function buildSchedule(franchises) {
+  if (franchises.length < 2) return [];
+  if (franchises.length === 2) {
+    // Exciting 5-match bilateral rivalry before the Championship Final
+    const [a, b] = franchises;
+    return [
+      [a.short, b.short],
+      [b.short, a.short],
+      [a.short, b.short],
+      [b.short, a.short],
+      [a.short, b.short],
+    ];
+  }
   const pairs = [];
   for (let i = 0; i < franchises.length; i++) {
     for (let j = i + 1; j < franchises.length; j++) {
@@ -1141,9 +1230,31 @@ export async function simulateRoomSeason(db, roomCode, { fastForward = false, re
           season.logs.unshift(res.log);
         }
       }
-      if (season.played === Math.floor(season.schedule.length / 2)) {
+      if (season.schedule.length >= 4 && season.played === Math.floor(season.schedule.length / 2)) {
         season.logs.unshift('⚡ MID-SEASON TWIST: Bench depth activated — Impact Subs earning double points!');
       }
+    } else if (franchises.length < 2) {
+      const solo = franchises[0];
+      season.finished = true;
+      season.champion = solo ? solo.short : null;
+      season.logs.unshift(`🏆 ${solo?.name || 'Solo Franchise'} locked a solo Season ${room.seasonNumber} Exhibition Roster!`);
+    } else if (franchises.length === 2) {
+      const ranked = [...franchises].sort((a, b) => b.pts - a.pts || b.nrr - a.nrr);
+      const finalRes = simVenueMatch(ranked[0], ranked[1], season.playerStats, '🏆 FINAL');
+      season.logs.unshift(finalRes.log);
+      const champ = finalRes.winner;
+      season.finished = true;
+      season.champion = champ.short;
+      season.logs.unshift(`🏆 ${champ.name} crowned Season ${room.seasonNumber} Head-to-Head Champions!`);
+    } else if (franchises.length === 3) {
+      const ranked = [...franchises].sort((a, b) => b.pts - a.pts || b.nrr - a.nrr);
+      const elimRes = simVenueMatch(ranked[1], ranked[2], season.playerStats, 'ELIMINATOR');
+      const finalRes = simVenueMatch(ranked[0], elimRes.winner, season.playerStats, '🏆 FINAL');
+      season.logs.unshift(elimRes.log, finalRes.log);
+      const champ = finalRes.winner;
+      season.finished = true;
+      season.champion = champ.short;
+      season.logs.unshift(`🏆 ${champ.name} crowned Season ${room.seasonNumber} Tri-Series Champions!`);
     } else {
       const ranked = [...franchises].sort((a, b) => b.pts - a.pts || b.nrr - a.nrr);
       const sf1Res = simVenueMatch(ranked[0], ranked[3], season.playerStats, 'SEMI 1');

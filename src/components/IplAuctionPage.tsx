@@ -153,6 +153,9 @@ interface LastSaleVerdict {
 
 interface RoomState {
   roomCode: string;
+  hostClientId?: string | null;
+  hostName?: string;
+  allowAiBots?: boolean;
   status: 'lobby' | 'live' | 'post_auction';
   allowMindGames: boolean;
   turboPool: boolean;
@@ -261,7 +264,14 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
   const [socketConnected, setSocketConnected] = useState(false);
   const [savedRoomCode, setSavedRoomCode] = useState<string | null>(() => localStorage.getItem('ipl_light_active_room'));
   const [recentRooms, setRecentRooms] = useState<
-    { roomCode: string; status: string; seasonNumber: number; franchises: { short: string; isHuman: boolean }[] }[]
+    {
+      roomCode: string;
+      status: string;
+      allowAiBots?: boolean;
+      hostName?: string;
+      seasonNumber: number;
+      franchises: { short: string; isHuman: boolean }[];
+    }[]
   >([]);
   const [room, setRoom] = useState<RoomState | null>(null);
   const [events, setEvents] = useState<AuctionEvent[]>([]);
@@ -281,6 +291,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
   const [playerName, setPlayerName] = useState('Neeraj');
   const [selectedFranchise, setSelectedFranchise] = useState('MI');
   const [teamCount, setTeamCount] = useState(10);
+  const [allowAiBots, setAllowAiBots] = useState(false);
   const [auctionFormat, setAuctionFormat] = useState<'mega' | 'mini' | 'short'>('mega');
   const [isPrivateRoom, setIsPrivateRoom] = useState(true);
   const [roomPasscode, setRoomPasscode] = useState('');
@@ -508,7 +519,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
     );
 
     socket.on('auction:error', (err: { message: string }) => {
-      onNotify('War Room Notice', err.message, 'warning');
+      onNotify('Room Notice', err.message, 'warning');
       playChime('warning', soundEnabled);
     });
 
@@ -605,6 +616,11 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
     return room.franchises.find((f) => f.ownerClientId === clientId) || null;
   }, [room, clientId]);
 
+  const isHost = useMemo(() => {
+    if (!room) return false;
+    return !room.hostClientId || room.hostClientId === clientId;
+  }, [room, clientId]);
+
   const myFranchise = useMemo(() => {
     if (!room) return null;
     return claimedFranchise || room.franchises.find((f) => f.isHuman) || room.franchises[0];
@@ -654,6 +670,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
         franchiseCode: selectedFranchise,
         retainedIds,
         teamCount,
+        allowAiBots,
         auctionFormat,
         isPrivate: isPrivateRoom,
         passcode: roomPasscode,
@@ -662,7 +679,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      onNotify('Room Error', err.error || 'Could not create MongoDB room.', 'alarm');
+      onNotify('Room Error', err.error || 'Could not create auction room.', 'alarm');
       return;
     }
     const { room: created } = await res.json();
@@ -673,7 +690,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
     setRoom(created);
     socketRef.current?.emit('auction:subscribe', { roomCode: created.roomCode });
     playChime('celebration', soundEnabled);
-    onNotify('War Room Created', `Room ${created.roomCode} saved in MongoDB Atlas.`, 'celebration');
+    onNotify('Auction Room Ready', `Room ${created.roomCode} created — share the code with friends!`, 'celebration');
   };
 
   const handleJoinRoom = async (codeOverride?: string, franchiseOverride?: string) => {
@@ -822,7 +839,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
   if (loading || !catalog) {
     return (
       <main className="pavilion-shell">
-        <div className="pavilion-card">Loading IPL Auction Catalog &amp; MongoDB War Rooms...</div>
+        <div className="pavilion-card">Loading IPL Beta Auction &amp; Player Pool...</div>
       </main>
     );
   }
@@ -842,22 +859,20 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
       <div className="pavilion-topbar">
         <div className="pavilion-title-group">
           <div>
-            <span className="section-index">IPL BETA AUCTION // MONGODB LIVE WAR ROOM</span>
+            <span className="section-index">IPL BETA AUCTION // MULTIPLAYER ARENA</span>
             <h1 className="pavilion-heading">
               IPL Beta Auction <span className="pavilion-pill pavilion-pill-beta">BETA</span>
             </h1>
           </div>
-          {catalog.databaseName && (
-            <span className="pavilion-pill" title="Connected MongoDB Database">
-              DB: {catalog.databaseName} · {socketConnected ? '● LIVE' : '○ SYNCING'}
-            </span>
-          )}
+          <span className="pavilion-pill" title="Real-time multiplayer auction server">
+            LIVE SERVER · {socketConnected ? '● CONNECTED' : '○ SYNCING'}
+          </span>
           <span
             className="pavilion-pill pavilion-pill-live"
-            title="Live background ICC Rankings + Real-World Form Collector (player scores stay classified)"
+            title="Live ICC Rankings + Real-World Match Form Sync"
           >
             <Radio size={11} />
-            ICC &amp; Form Tracker: {pulseInfo?.trackedPlayers || 158} Active
+            Live Player Form: {pulseInfo?.trackedPlayers || 262} Stars
           </span>
         </div>
 
@@ -932,30 +947,37 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
         <div className="pavilion-rtm-box">
           <div className="pavilion-rtm-head">
             <Users size={15} />
-            <strong>CLAIM YOUR FRANCHISE SEAT IN {room.roomCode}</strong>
+            <strong>
+               Room {room.roomCode} //{' '}
+              {room.status === 'lobby' || room.allowAiBots
+                ? `CLAIM YOUR FRANCHISE SEAT IN ${room.roomCode}`
+                : `SPECTATING FRIENDS-ONLY ROOM ${room.roomCode} (${room.franchises.length} TEAMS ACTIVE · NO BOTS)`}
+            </strong>
           </div>
-          <div className="pavilion-rtm-actions">
-            <input
-              type="text"
-              value={playerName}
-              onChange={(e) => setPlayerName(e.target.value)}
-              placeholder="Your Name"
-              className="pavilion-small-input"
-              style={{ width: 150 }}
-            />
-            {room.franchises
-              .filter((f) => !f.isHuman)
-              .map((f) => (
-                <button
-                  key={f.short}
-                  type="button"
-                  className="btn-mini"
-                  onClick={() => handleJoinRoom(room.roomCode, f.short)}
-                >
-                  Join as {f.short} (₹{f.purse.toFixed(1)}Cr)
-                </button>
-              ))}
-          </div>
+          {(room.status === 'lobby' || room.allowAiBots) && (
+            <div className="pavilion-rtm-actions">
+              <input
+                type="text"
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                placeholder="Your Name"
+                className="pavilion-small-input"
+                style={{ width: 150 }}
+              />
+              {room.franchises
+                .filter((f) => !f.isHuman)
+                .map((f) => (
+                  <button
+                    key={f.short}
+                    type="button"
+                    className="btn-mini"
+                    onClick={() => handleJoinRoom(room.roomCode, f.short)}
+                  >
+                    Join as {f.short} (₹{f.purse.toFixed(1)}Cr)
+                  </button>
+                ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -979,10 +1001,10 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
           <section className="pavilion-card">
             <div className="pavilion-card-head">
               <div>
-                <span className="section-index">01 // HOST WAR ROOM</span>
+                <span className="section-index">01 // HOST NEW AUCTION</span>
                 <h2>Create Friends Auction Room</h2>
               </div>
-              <span className="pavilion-pill">MONGODB PERSISTED</span>
+              <span className="pavilion-pill">MULTIPLAYER SYNC</span>
             </div>
 
             <div className="pavilion-form-row">
@@ -1007,11 +1029,27 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
 
             <div className="pavilion-form-row">
               <label>
-                <span>Franchise Count</span>
-                <select value={teamCount} onChange={(e) => setTeamCount(Number(e.target.value))}>
-                  <option value={10}>10 Teams (All IPL Franchises)</option>
-                  <option value={8}>8 Teams</option>
+                <span>Max Room Slots (Creator Controlled)</span>
+                <select
+                  value={teamCount}
+                  onChange={(e) => {
+                    const nextCount = Number(e.target.value);
+                    setTeamCount(nextCount);
+                    if (catalog) {
+                      const allowed = catalog.franchises.slice(0, nextCount);
+                      if (!allowed.some((f) => f.short === selectedFranchise)) {
+                        setSelectedFranchise(allowed[0]?.short || 'MI');
+                        setRetainedIds([]);
+                      }
+                    }
+                  }}
+                >
+                  <option value={10}>Friends Pick Any (Start with Joined Only · Max 10)</option>
+                  <option value={2}>2 Teams Only (1v1 Head-to-Head)</option>
+                  <option value={3}>3 Teams Only (Tri-Series)</option>
+                  <option value={4}>4 Teams Only</option>
                   <option value={6}>6 Teams</option>
+                  <option value={8}>8 Teams</option>
                 </select>
               </label>
               <label>
@@ -1052,6 +1090,12 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
             </div>
 
             <div className="pavilion-toggles">
+              <label className="pavilion-check">
+                <input type="checkbox" checked={allowAiBots} onChange={(e) => setAllowAiBots(e.target.checked)} />
+                <span>
+                  Fill Empty Seats with Virtual Bot Teams (Leave <strong>OFF</strong> = Strictly Joined Friends Play)
+                </span>
+              </label>
               <label className="pavilion-check">
                 <input type="checkbox" checked={isPrivateRoom} onChange={(e) => setIsPrivateRoom(e.target.checked)} />
                 <span>Private Room (Only friends with Room Code can join)</span>
@@ -1120,7 +1164,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
 
             <button type="button" className="btn-primary pavilion-full-btn" onClick={handleCreateRoom}>
               <Gavel size={15} />
-              <span>Create War Room &amp; Get Room Code →</span>
+              <span>Create Room &amp; Get Invite Code →</span>
             </button>
           </section>
 
@@ -1189,8 +1233,8 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                       <div className="pavilion-room-meta">
                         <strong>{r.roomCode}</strong>
                         <small>
-                          Status: {r.status.toUpperCase()} · Season {r.seasonNumber} ·{' '}
-                          {r.franchises.filter((f) => f.isHuman).length} manager(s)
+                          Status: {r.status.toUpperCase()} · {r.allowAiBots ? 'Friends + Bots' : 'Friends Only · No Bots'} ·{' '}
+                          {r.franchises.filter((f) => f.isHuman).length}/{r.franchises.length} joined
                         </small>
                       </div>
                       <button type="button" className="btn-mini" onClick={() => handleJoinRoom(r.roomCode)}>
@@ -1237,7 +1281,12 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
         <section className="pavilion-card">
           <div className="pavilion-card-head">
             <div>
-              <span className="section-index">ROOM {room.roomCode} // WAITING ROOM</span>
+              <span className="section-index">
+                ROOM {room.roomCode} // HOST: {room.hostName || 'CREATOR'} ·{' '}
+                {room.allowAiBots
+                  ? 'VIRTUAL BOTS: ON'
+                  : `FRIENDS ONLY · NO BOTS (${room.franchises.filter((f) => f.isHuman).length} JOINED)`}
+              </span>
               <h2>Claim Franchises &amp; Start Auction</h2>
             </div>
             <div className="pavilion-top-controls">
@@ -1245,20 +1294,56 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                 <Copy size={13} />
                 <span>Copy Invite Link</span>
               </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => socketRef.current?.emit('auction:start', { roomCode: room.roomCode })}
-              >
-                <Gavel size={14} />
-                <span>Start Live Auction Floor →</span>
-              </button>
+              {isHost && (
+                <button
+                  type="button"
+                  className="btn-mini"
+                  onClick={() =>
+                    socketRef.current?.emit('auction:config', {
+                      roomCode: room.roomCode,
+                      clientId,
+                      allowAiBots: !room.allowAiBots,
+                    })
+                  }
+                >
+                  <span>{room.allowAiBots ? 'Bots: ON (Turn OFF)' : 'Friends Only (Turn Bots ON)'}</span>
+                </button>
+              )}
+              {isHost ? (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => socketRef.current?.emit('auction:start', { roomCode: room.roomCode, clientId })}
+                >
+                  <Gavel size={14} />
+                  <span>
+                    Start Auction (
+                    {room.allowAiBots
+                      ? `${room.franchises.length} Teams`
+                      : `${room.franchises.filter((f) => f.isHuman).length} Joined Team${room.franchises.filter((f) => f.isHuman).length > 1 ? 's' : ''}`}
+                    ) →
+                  </span>
+                </button>
+              ) : (
+                <span className="pavilion-pill">⏳ Waiting for Creator ({room.hostName || 'Host'}) to Start</span>
+              )}
             </div>
           </div>
 
           <p className="pavilion-muted">
-            Unclaimed seats are automatically managed by role-aware AI war rooms. Friends joining via code{' '}
-            <strong>{room.roomCode}</strong> can click any AI slot below to take over!
+            {room.allowAiBots ? (
+              <>
+                Unclaimed seats will be filled by automated franchise bidders. Friends joining via code{' '}
+                <strong>{room.roomCode}</strong> can claim any seat below!
+              </>
+            ) : (
+              <>
+                <strong>Friends-Only Mode:</strong> Only human friends who join via code{' '}
+                <strong>{room.roomCode}</strong> enter the auction (e.g., if 2 friends join, strictly 2 teams bid — NO
+                bots). Unclaimed slots are removed automatically when <strong>{room.hostName || 'Creator'}</strong>{' '}
+                clicks Start.
+              </>
+            )}
           </p>
 
           <div className="pavilion-franchise-lobby-grid">
@@ -1278,7 +1363,9 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                   <strong>
                     <span className="pavilion-dot" style={{ backgroundColor: f.color }} /> {f.name} ({f.short})
                   </strong>
-                  <span className="pavilion-pill">{f.isHuman ? f.ownerName : 'AI WAR ROOM'}</span>
+                  <span className="pavilion-pill">
+                    {f.isHuman ? f.ownerName : room.allowAiBots ? 'BOT MANAGER' : 'OPEN SEAT'}
+                  </span>
                 </div>
                 <div className="pavilion-ret-sub">
                   <span>Purse: ₹{f.purse.toFixed(2)} Cr</span>
@@ -1548,7 +1635,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
               )}
 
               {/* Bidding Buttons (Cohesive Dark Editorial Luxury) */}
-              {!room.rtmPending && myFranchise && (
+              {!room.rtmPending && claimedFranchise && myFranchise && (
                 <div className="pavilion-controls">
                   <div className="pavilion-bid-btns">
                     <button
@@ -1653,40 +1740,46 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                         </button>
                       ))}
                     </div>
-                    <div className="pavilion-flow-btns">
-                      <button
-                        type="button"
-                        className="btn-mini"
-                        onClick={() => socketRef.current?.emit('auction:pass', { roomCode: room.roomCode })}
-                      >
-                        Pass / Hammer Now
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-mini"
-                        onClick={() => socketRef.current?.emit('auction:pause', { roomCode: room.roomCode })}
-                      >
-                        {room.paused ? <Play size={13} /> : <Pause size={13} />}
-                        <span>{room.paused ? 'Resume' : 'Pause'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-mini"
-                        onClick={() => socketRef.current?.emit('auction:autocomplete', { roomCode: room.roomCode })}
-                      >
-                        Auto-Sim to Post-Auction →
-                      </button>
-                    </div>
+                    {isHost ? (
+                      <div className="pavilion-flow-btns">
+                        <button
+                          type="button"
+                          className="btn-mini"
+                          onClick={() => socketRef.current?.emit('auction:pass', { roomCode: room.roomCode, clientId })}
+                        >
+                          Pass / Hammer Now
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-mini"
+                          onClick={() => socketRef.current?.emit('auction:pause', { roomCode: room.roomCode, clientId })}
+                        >
+                          {room.paused ? <Play size={13} /> : <Pause size={13} />}
+                          <span>{room.paused ? 'Resume' : 'Pause'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-mini"
+                          onClick={() =>
+                            socketRef.current?.emit('auction:autocomplete', { roomCode: room.roomCode, clientId })
+                          }
+                        >
+                          Fast-Finish to Squads →
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="pavilion-pill">Creator ({room.hostName || 'Host'}) controls clock</span>
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Live Bid Tape */}
+            {/* Live Bid History */}
             <div className="pavilion-card">
               <div className="pavilion-card-head">
-                <h3>War Room Bid Tape</h3>
-                <span className="pavilion-muted">Live MongoDB Event Stream</span>
+                <h3>Live Bid History</h3>
+                <span className="pavilion-muted">Real-Time Floor Feed</span>
               </div>
               <div className="pavilion-event-log">
                 {events.map((ev, i) => (
@@ -1988,7 +2081,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
             {[
               { id: 'squads', label: '1. All Teams & Friend Squads' },
               { id: 'xi', label: '2. My Playing XI & Impact Sub' },
-              { id: 'dna', label: '3. Squad DNA & AI Roast' },
+              { id: 'dna', label: '3. Squad Balance & Scouting' },
               { id: 'trade', label: '4. Friend Trade Desk' },
               { id: 'season', label: '5. Venue Season & Playoffs' },
             ].map((t) => (
@@ -2229,7 +2322,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
               <div className="pavilion-card">
                 <div className="pavilion-card-head">
                   <div>
-                    <span className="section-index">WAR ROOM REPORT CARD</span>
+                    <span className="section-index">FRANCHISE SCOUTING REPORT</span>
                     <h3>
                       {myFranchise.name} ({room.dnaByTeam[myFranchise.short]?.overall} OVR)
                     </h3>
@@ -2432,10 +2525,12 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                         {room.franchises
                           .slice()
                           .sort((a, b) => b.pts - a.pts || b.nrr - a.nrr)
-                          .map((f, i) => (
+                          .map((f, i) => {
+                            const qSpots = room.franchises.length <= 2 ? 2 : room.franchises.length === 3 ? 3 : 4;
+                            return (
                             <tr key={f.short} className={f.short === myFranchise.short ? 'pavilion-row-me' : ''}>
                               <td>
-                                {i + 1}. {f.short} {i < 4 ? 'Q' : ''}
+                                {i + 1}. {f.short} {i < qSpots ? 'Q' : ''}
                               </td>
                               <td>{f.w + f.l}</td>
                               <td>{f.w}</td>
@@ -2446,7 +2541,8 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                               </td>
                               <td>{f.pts}</td>
                             </tr>
-                          ))}
+                            );
+                          })}
                       </tbody>
                     </table>
                   </div>

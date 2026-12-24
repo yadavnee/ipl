@@ -17,6 +17,7 @@ import {
   submitSealedBid,
   activateBudgetFreeze,
   updateFranchiseLineup,
+  updateRoomLobbyConfig,
 } from './auctionEngine.js';
 import { getBidIncrement } from './iplCatalog.js';
 import { ensurePulseLoaded, syncLivePlayerPulse } from './playerPulse.js';
@@ -88,8 +89,8 @@ export function attachAuctionSocket(httpServer, db) {
             continue;
           }
 
-          // Smart AI bidding pulse (~55% chance per tick if a rival AI values the player)
-          if (Math.random() < 0.55) {
+          // Smart AI bidding pulse — strictly disabled in Friends-Only (No AI) rooms
+          if (room.allowAiBots && Math.random() < 0.55) {
             const step = room.highestBidder === null ? 0 : getBidIncrement(room.currentBid);
             const nextBid =
               room.highestBidder === null ? lot.base : Number((room.currentBid + step).toFixed(2));
@@ -152,10 +153,19 @@ export function attachAuctionSocket(httpServer, db) {
       }
     });
 
-    socket.on('auction:start', async ({ roomCode }) => {
+    socket.on('auction:config', async ({ roomCode, clientId, allowAiBots }) => {
       try {
-        await startRoomAuction(db, roomCode);
-        await broadcastRoom(roomCode, 'gavel');
+        await updateRoomLobbyConfig(db, { roomCode, clientId, allowAiBots });
+        await broadcastRoom(String(roomCode || '').trim().toUpperCase(), 'bid');
+      } catch (err) {
+        socket.emit('auction:error', { message: err.message });
+      }
+    });
+
+    socket.on('auction:start', async ({ roomCode, clientId }) => {
+      try {
+        await startRoomAuction(db, roomCode, clientId);
+        await broadcastRoom(String(roomCode || '').trim().toUpperCase(), 'gavel');
       } catch (err) {
         socket.emit('auction:error', { message: err.message });
       }
@@ -209,8 +219,13 @@ export function attachAuctionSocket(httpServer, db) {
       }
     });
 
-    socket.on('auction:pass', async ({ roomCode }) => {
+    socket.on('auction:pass', async ({ roomCode, clientId }) => {
       try {
+        const room = await db.collection('auction_rooms').findOne({ roomCode });
+        if (room?.hostClientId && clientId && room.hostClientId !== clientId) {
+          socket.emit('auction:error', { message: `Only Room Creator (${room.hostName || 'Host'}) can pass/hammer lots.` });
+          return;
+        }
         await resolveHammerOrTimeout(db, roomCode, true);
         await broadcastRoom(roomCode, 'sold');
       } catch (err) {
@@ -218,10 +233,14 @@ export function attachAuctionSocket(httpServer, db) {
       }
     });
 
-    socket.on('auction:pause', async ({ roomCode }) => {
+    socket.on('auction:pause', async ({ roomCode, clientId }) => {
       try {
         const room = await db.collection('auction_rooms').findOne({ roomCode });
         if (!room || room.status !== 'live') return;
+        if (room.hostClientId && clientId && room.hostClientId !== clientId) {
+          socket.emit('auction:error', { message: `Only Room Creator (${room.hostName || 'Host'}) can pause/resume.` });
+          return;
+        }
         const paused = !room.paused;
         await db.collection('auction_rooms').updateOne(
           { roomCode },
@@ -239,8 +258,13 @@ export function attachAuctionSocket(httpServer, db) {
       }
     });
 
-    socket.on('auction:autocomplete', async ({ roomCode }) => {
+    socket.on('auction:autocomplete', async ({ roomCode, clientId }) => {
       try {
+        const room = await db.collection('auction_rooms').findOne({ roomCode });
+        if (room?.hostClientId && clientId && room.hostClientId !== clientId) {
+          socket.emit('auction:error', { message: `Only Room Creator (${room.hostName || 'Host'}) can auto-complete the auction.` });
+          return;
+        }
         await autoCompleteRoomAuction(db, roomCode);
         await broadcastRoom(roomCode, 'sold');
       } catch (err) {

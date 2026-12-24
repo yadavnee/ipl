@@ -46,6 +46,7 @@ test('MongoDB IPL Auction lifecycle: room creation, friend join, atomic bid lock
       franchiseCode: 'CSK',
       retainedIds: ['r7'],
       teamCount: 10,
+      allowAiBots: true,
       auctionFormat: 'short',
       isPrivate: true,
       passcode: 'IPL26',
@@ -124,5 +125,58 @@ test('MongoDB IPL Auction lifecycle: room creation, friend join, atomic bid lock
     assert.equal(seasonDone.season.finished, true);
     assert.ok(seasonDone.season.champion);
     assert.ok(seasonDone.season.logs.length > 5);
+  });
+});
+
+test('Strict Friends-Only (No AI) Creator-controlled 2-team auction & bilateral playoffs', async () => {
+  await withAuctionDb('noai2p', async (db) => {
+    // Host opens a Friends-Only (No AI) room with up to 10 franchises selectable
+    const lobbyRoom = await createAuctionRoom(db, {
+      hostName: 'Neeraj',
+      hostClientId: 'host-2p',
+      franchiseCode: 'RCB',
+      retainedIds: [],
+      teamCount: 10,
+      allowAiBots: false,
+      auctionFormat: 'short',
+      isPrivate: true,
+    });
+    assert.equal(lobbyRoom.allowAiBots, false);
+    assert.equal(lobbyRoom.franchises.filter((f) => f.isHuman).length, 1);
+
+    // Only 1 friend joins (MI) — 8 seats remain unclaimed
+    await joinAuctionRoom(db, {
+      roomCode: lobbyRoom.roomCode,
+      playerName: 'Rohan',
+      clientId: 'friend-2p',
+      franchiseCode: 'MI',
+    });
+
+    // Non-host friend cannot start the auction
+    await assert.rejects(
+      () => startRoomAuction(db, lobbyRoom.roomCode, 'friend-2p'),
+      /Only Room Creator/
+    );
+
+    // Creator starts -> drops all 8 unclaimed seats; ONLY RCB & MI play (ZERO AI bots!)
+    const live = await startRoomAuction(db, lobbyRoom.roomCode, 'host-2p');
+    assert.equal(live.status, 'live');
+    assert.equal(live.franchises.length, 2);
+    assert.ok(live.franchises.every((f) => f.isHuman === true));
+    assert.deepEqual(
+      live.franchises.map((f) => f.short).sort(),
+      ['MI', 'RCB']
+    );
+
+    // Complete 2-team auction -> both teams end with 18-25 players & 11 XI
+    const post = await autoCompleteRoomAuction(db, lobbyRoom.roomCode);
+    assert.equal(post.franchises.length, 2);
+    assert.ok(post.franchises.every((f) => f.squad.length >= 18 && f.squad.length <= 25 && f.xiIds.length === 11));
+
+    // Simulate 2-team 5-match bilateral series + Championship Final cleanly
+    const seasonDone = await simulateRoomSeason(db, lobbyRoom.roomCode, { fastForward: true });
+    assert.equal(seasonDone.season.finished, true);
+    assert.ok(['MI', 'RCB'].includes(seasonDone.season.champion));
+    assert.ok(seasonDone.season.logs.some((l) => l.includes('FINAL')));
   });
 });

@@ -22,6 +22,7 @@ import {
   getRoomBanter,
   postRoomBanter,
   sanitizeRoomForClient,
+  updateRoomLobbyConfig,
 } from './auctionEngine.js';
 import { attachAuctionSocket } from './auctionSocket.js';
 import { IPL_FRANCHISES, IPL_VENUES, RETENTION_POOL, AUCTION_POOL } from './iplCatalog.js';
@@ -87,6 +88,8 @@ export function createApp(db) {
           roomCode: 1,
           status: 1,
           auctionFormat: 1,
+          allowAiBots: 1,
+          hostName: 1,
           hasPasscode: 1,
           seasonNumber: 1,
           updatedAt: 1,
@@ -164,9 +167,23 @@ export function createApp(db) {
   );
 
   app.post(
+    '/api/auction/rooms/:code/config',
+    asyncHandler(async (req, res) => {
+      res.json({
+        room: await updateRoomLobbyConfig(db, {
+          ...(req.body || {}),
+          roomCode: String(req.params.code).toUpperCase(),
+        }),
+      });
+    })
+  );
+
+  app.post(
     '/api/auction/rooms/:code/start',
     asyncHandler(async (req, res) => {
-      res.json({ room: await startRoomAuction(db, String(req.params.code).toUpperCase()) });
+      res.json({
+        room: await startRoomAuction(db, String(req.params.code).toUpperCase(), req.body?.clientId || null),
+      });
     })
   );
 
