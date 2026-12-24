@@ -1190,7 +1190,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                   type="text"
                   value={joinPasscodeInput}
                   onChange={(e) => setJoinPasscodeInput(e.target.value)}
-                  placeholder="Passcode (if set)"
+                  placeholder="Passcode"
                   style={{ maxWidth: 140 }}
                 />
                 <button type="button" className="btn-primary" onClick={() => handleJoinRoom()}>
@@ -2025,7 +2025,10 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
             <div className="pavilion-card-head">
               <div>
                 <span className="section-index">AUTONOMOUS ICC &amp; REAL-LIFE FORM EVALUATION (AUTO-UPDATES LIVE)</span>
-                <h3>Final Franchise Position Leaderboard (#1st – #{room.franchises.length}th)</h3>
+                <h3>
+                  Final Franchise Position Leaderboard (
+                  {room.franchises.length === 1 ? '#1st' : `#1 – #${room.franchises.length}`})
+                </h3>
                 <small className="pavilion-muted">
                   Multi-factor analytics rank squads continuously from live ICC rankings, real-world form, phase balance &amp; bench depth. Per-player points stay classified.
                 </small>
