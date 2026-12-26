@@ -508,7 +508,7 @@ export async function startRoomAuction(db, roomCode, clientId = null) {
   return sanitizeRoomForClient(updated || room);
 }
 
-export async function placeBidAtomic(db, { roomCode, franchiseShort, jump = false, isAI = false }) {
+export async function placeBidAtomic(db, { roomCode, franchiseShort, jump = false, incrementCr = null, isAI = false }) {
   const room = await db.collection('auction_rooms').findOne({ roomCode });
   if (!room || room.status !== 'live' || room.rtmPending || room.paused) {
     return { ok: false, reason: 'Auction is not accepting bids right now.' };
@@ -526,7 +526,8 @@ export async function placeBidAtomic(db, { roomCode, franchiseShort, jump = fals
   const franchise = room.franchises.find((f) => f.short === franchiseShort);
   if (!franchise) return { ok: false, reason: 'Franchise not found.' };
 
-  const step = room.highestBidder === null ? 0 : jump ? 1.0 : getBidIncrement(room.currentBid);
+  const customInc = [0.2, 0.5, 1.0, 2.0].includes(Number(incrementCr)) ? Number(incrementCr) : null;
+  const step = room.highestBidder === null ? (jump ? 1.0 : 0) : jump ? 1.0 : (customInc ?? getBidIncrement(room.currentBid));
   const nextBid = room.highestBidder === null && !jump ? lot.base : Number((room.currentBid + step).toFixed(2));
 
   if (!canFranchiseBid(franchise, nextBid, lot)) {

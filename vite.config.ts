@@ -3,6 +3,15 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          playcanvas: ['playcanvas'],
+        },
+      },
+    },
+  },
   server: {
     port: 5174,
     proxy: {

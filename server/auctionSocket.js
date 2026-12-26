@@ -171,9 +171,9 @@ export function attachAuctionSocket(httpServer, db) {
       }
     });
 
-    socket.on('auction:bid', async ({ roomCode, franchiseShort, jump }) => {
+    socket.on('auction:bid', async ({ roomCode, franchiseShort, jump, incrementCr }) => {
       try {
-        const res = await placeBidAtomic(db, { roomCode, franchiseShort, jump });
+        const res = await placeBidAtomic(db, { roomCode, franchiseShort, jump, incrementCr });
         if (!res.ok) {
           socket.emit('auction:error', { message: res.reason });
           return;

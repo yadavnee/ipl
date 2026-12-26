@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
   Award,
+  Box,
   Copy,
   ExternalLink,
   Flame,
@@ -29,6 +30,10 @@ import {
 import { playChime } from '../utils/sound';
 import { PlayerPortraitCard } from './PlayerPortraitCard';
 import { SpotlightConfetti } from './SpotlightConfetti';
+
+const PlayCanvasArena = lazy(() =>
+  import('./PlayCanvasArena').then((m) => ({ default: m.PlayCanvasArena }))
+);
 
 interface IplAuctionPageProps {
   soundEnabled: boolean;
@@ -153,6 +158,7 @@ interface LastSaleVerdict {
 
 interface RoomState {
   roomCode: string;
+  version?: number;
   hostClientId?: string | null;
   hostName?: string;
   allowAiBots?: boolean;
@@ -301,6 +307,8 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
   const [joinPasscodeInput, setJoinPasscodeInput] = useState('');
 
   // Live & Post-Auction Controls
+  const [stage3dEnabled, setStage3dEnabled] = useState(true);
+  const [bidIncrement, setBidIncrement] = useState<number | null>(null);
   const [sealedAmount, setSealedAmount] = useState('');
   const [rtmRaiseInput, setRtmRaiseInput] = useState('');
   const [arenaTab, setArenaTab] = useState<'xi' | 'dna' | 'trade' | 'season' | 'squads'>('squads');
@@ -849,79 +857,81 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
     room && currentLot
       ? room.highestBidder === null
         ? currentLot.base
-        : Number((room.currentBid + getBidStep(room.currentBid)).toFixed(2))
+        : Number((room.currentBid + (bidIncrement ?? getBidStep(room.currentBid))).toFixed(2))
       : 0;
   const jumpBidAmt = room ? Number((room.currentBid + 1.0).toFixed(2)) : 0;
 
   return (
     <main className="pavilion-shell">
-      {/* Top Bar */}
-      <div className="pavilion-topbar">
-        <div className="pavilion-title-group">
-          <div>
-            <span className="section-index">IPL BETA AUCTION // MULTIPLAYER ARENA</span>
-            <h1 className="pavilion-heading">
-              IPL Beta Auction <span className="pavilion-pill pavilion-pill-beta">BETA</span>
-            </h1>
+      {/* Slim Contextual Room Bar (Shown inside active rooms — keeps main navbar clean) */}
+      {room && (
+        <div className="pavilion-command-bar">
+          <div className="pavilion-title-group">
+            <span className="pavilion-pill pavilion-pill-gold">ROOM · {room.roomCode}</span>
+            <span className="luxe-status-dot" title="Real-time multiplayer auction server">
+              <span className={`dot-pulse ${socketConnected ? 'dot-live' : ''}`} />
+              {socketConnected ? 'Live Synced' : 'Reconnecting'}
+            </span>
+            <span
+              className="pavilion-pill pavilion-pill-live"
+              title="Live ICC Rankings + Real-World Match Form Sync"
+            >
+              <Radio size={11} />
+              {pulseInfo?.trackedPlayers || 262} Stars Tracked
+            </span>
           </div>
-          <span className="pavilion-pill" title="Real-time multiplayer auction server">
-            LIVE SERVER · {socketConnected ? '● CONNECTED' : '○ SYNCING'}
-          </span>
-          <span
-            className="pavilion-pill pavilion-pill-live"
-            title="Live ICC Rankings + Real-World Match Form Sync"
-          >
-            <Radio size={11} />
-            Live Player Form: {pulseInfo?.trackedPlayers || 262} Stars
-          </span>
-        </div>
 
-        <div className="pavilion-top-controls">
-          <button
-            type="button"
-            className={`btn-mini ${voiceTts ? 'pavilion-btn-active' : ''}`}
-            onClick={() => setVoiceTts((v) => !v)}
-            title="Spoken AI Auctioneer Commentary (Reads bids & sales aloud)"
-          >
-            {voiceTts ? <Volume2 size={13} /> : <VolumeX size={13} />}
-            <span>Announcer Voice: {voiceTts ? 'ON' : 'OFF'}</span>
-          </button>
-
-          {room && (
-            <>
-              <button
-                type="button"
-                className={`btn-mini ${micCallOn ? 'pavilion-btn-active' : ''}`}
-                onClick={toggleMicCall}
-                title="Live WebRTC Room Voice Call between friends in this room"
-              >
-                {micCallOn ? <Mic size={13} /> : <MicOff size={13} />}
-                <span>Room Mic: {micCallOn ? `LIVE (${voicePeerCount + 1})` : 'OFF'}</span>
-              </button>
-              <button type="button" className="btn-mini" onClick={copyInviteLink}>
-                <Copy size={13} />
-                <span>Room {room.roomCode}</span>
-              </button>
-              <button
-                type="button"
-                className="btn-mini"
-                onClick={() => {
-                  stopVoiceCall();
-                  activeRoomCodeRef.current = null;
-                  localStorage.removeItem('ipl_light_active_room');
-                  setSavedRoomCode(null);
-                  window.history.replaceState({}, '', window.location.pathname);
-                  setRoom(null);
-                  loadLobbyMeta();
-                }}
-              >
-                <RefreshCw size={13} />
-                <span>Switch Room</span>
-              </button>
-            </>
-          )}
+          <div className="pavilion-top-controls">
+            <button
+              type="button"
+              className={`btn-mini ${voiceTts ? 'pavilion-btn-active' : ''}`}
+              onClick={() => setVoiceTts((v) => !v)}
+              title="Spoken AI Auctioneer Commentary (Reads bids & sales aloud)"
+            >
+              {voiceTts ? <Volume2 size={13} /> : <VolumeX size={13} />}
+              <span>Voice: {voiceTts ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={`btn-mini ${stage3dEnabled ? 'pavilion-btn-active' : ''}`}
+              onClick={() => setStage3dEnabled((v) => !v)}
+              title="Toggle Interactive PlayCanvas 3D Stadium Stage (OFF saves battery)"
+            >
+              <Box size={13} />
+              <span>3D Arena: {stage3dEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              className={`btn-mini ${micCallOn ? 'pavilion-btn-active' : ''}`}
+              onClick={toggleMicCall}
+              title="Live WebRTC Room Voice Call between friends in this room"
+            >
+              {micCallOn ? <Mic size={13} /> : <MicOff size={13} />}
+              <span>Mic: {micCallOn ? `LIVE (${voicePeerCount + 1})` : 'OFF'}</span>
+            </button>
+            <button type="button" className="btn-mini" onClick={copyInviteLink}>
+              <Copy size={13} />
+              <span>Invite</span>
+            </button>
+            <button
+              type="button"
+              className="btn-mini"
+              onClick={() => {
+                stopVoiceCall();
+                activeRoomCodeRef.current = null;
+                localStorage.removeItem('ipl_light_active_room');
+                setSavedRoomCode(null);
+                window.history.replaceState({}, '', window.location.pathname);
+                setRoom(null);
+                loadLobbyMeta();
+              }}
+            >
+              <RefreshCw size={13} />
+              <span>Switch Room</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Live IPL News Marquee Ticker */}
       {iplNews && iplNews.articles.length > 0 && (
@@ -984,24 +994,93 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
       {/* ==================== VIEW 0: CREATE OR JOIN ROOM ==================== */}
       {!room && (
         <>
-          <div className="pavilion-overview-strip">
-            <div>
-              <span className="section-index">ALL 10 IPL FRANCHISES · {catalog.auctionPoolCount} LISTED PLAYERS</span>
-              <h2>Mega, Mini &amp; Short IPL Auction — Private Room Codes &amp; Live Season</h2>
+          <section className="luxe-hero-card">
+            <div className="luxe-hero-grid">
+              <div className="luxe-hero-copy">
+                <div className="luxe-kicker-row">
+                  <span className="section-index">TATA IPL 2026 · PRIVATE ARENA</span>
+                  <span className="luxe-status-dot" title="Real-time multiplayer auction server">
+                    <span className={`dot-pulse ${socketConnected ? 'dot-live' : ''}`} />
+                    {socketConnected ? 'Live Server' : 'Syncing'}
+                  </span>
+                  <span className="luxe-status-dot" title="Live ICC Rankings & Real-World Form">
+                    <Radio size={11} />
+                    {pulseInfo?.trackedPlayers || 262} Verified Stars
+                  </span>
+                </div>
+                <h1 className="luxe-hero-title">Private Multiplayer IPL Auction Studio.</h1>
+                <p className="luxe-hero-sub">
+                  Host 2 to 10 friends across authentic {catalog.auctionPoolCount}-player Mega &amp; Mini pools with ₹120
+                  Cr purse, 18–25 squad rules, sealed blind bids &amp; live ICC rankings.
+                </p>
+                <div className="luxe-hero-pills">
+                  <span className="pavilion-pill">₹120 Cr Purse</span>
+                  <span className="pavilion-pill">18–25 Squad · Max 8 OS</span>
+                  <span className="pavilion-pill">2026 RTM Slabs</span>
+                  <span className="pavilion-pill">Zero Forced Bots</span>
+                </div>
+                <div className="luxe-hero-actions">
+                  <button
+                    type="button"
+                    className={`btn-mini ${voiceTts ? 'pavilion-btn-active' : ''}`}
+                    onClick={() => setVoiceTts((v) => !v)}
+                  >
+                    {voiceTts ? <Volume2 size={13} /> : <VolumeX size={13} />}
+                    <span>Announcer Voice: {voiceTts ? 'ON' : 'OFF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-mini ${stage3dEnabled ? 'pavilion-btn-active' : ''}`}
+                    onClick={() => setStage3dEnabled((v) => !v)}
+                    title="Toggle Interactive PlayCanvas 3D Stadium Stage (OFF saves battery)"
+                  >
+                    <Box size={13} />
+                    <span>3D Arena: {stage3dEnabled ? 'ON' : 'OFF'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="luxe-hero-stage">
+                {(() => {
+                  const heroTeam =
+                    catalog.franchises.find((f) => f.short === selectedFranchise) || catalog.franchises[0];
+                  if (!stage3dEnabled) {
+                    return (
+                      <div className="luxe-stage-off" style={{ borderColor: `${heroTeam?.color || '#d4af37'}66` }}>
+                        <span className="section-index">FRANCHISE SHOWCASE</span>
+                        <strong>{heroTeam?.name || 'IPL Stadium Lounge'}</strong>
+                        <small>3D Arena paused · Click &ldquo;3D Arena&rdquo; to resume</small>
+                      </div>
+                    );
+                  }
+                  return (
+                    <Suspense
+                      fallback={
+                        <div className="pavilion-3d-fallback" style={{ height: 224 }}>
+                          Loading 3D Stadium Stage…
+                        </div>
+                      }
+                    >
+                      <PlayCanvasArena
+                        teamColor={heroTeam?.color || '#d4af37'}
+                        teamShort={heroTeam?.short || selectedFranchise}
+                        lotTitle={heroTeam?.name || 'IPL Championship Arena'}
+                        gavelStatus="LIVE 3D PREVIEW · SELECT TEAM BELOW"
+                        height={224}
+                        mode="live"
+                      />
+                    </Suspense>
+                  );
+                })()}
+              </div>
             </div>
-            <div className="pavilion-overview-pills">
-              <span className="pavilion-pill">₹120 CR PURSE</span>
-              <span className="pavilion-pill">18–25 SQUAD RULE · MAX 8 OS</span>
-              <span className="pavilion-pill">2025–26 RTM RULES</span>
-              <span className="pavilion-pill">PRIVATE ROOM CODES</span>
-            </div>
-          </div>
+          </section>
           <div className="pavilion-grid-2">
           {/* Create Room */}
           <section className="pavilion-card">
             <div className="pavilion-card-head">
               <div>
-                <span className="section-index">01 // HOST NEW AUCTION</span>
+                <span className="section-index">HOST PRIVATE AUCTION</span>
                 <h2>Create Friends Auction Room</h2>
               </div>
               <span className="pavilion-pill">MULTIPLAYER SYNC</span>
@@ -1173,7 +1252,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
             <section className="pavilion-card">
               <div className="pavilion-card-head">
                 <div>
-                  <span className="section-index">02 // PRIVATE ROOM ACCESS</span>
+                  <span className="section-index">JOIN EXISTING ROOM</span>
                   <h2>Join by Room Code</h2>
                 </div>
                 <span className="pavilion-pill">FRIENDS ONLY</span>
@@ -1250,7 +1329,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
             <section className="pavilion-card">
               <div className="pavilion-card-head">
                 <div>
-                  <span className="section-index">LIVE WIRE // CRICKET INTEL</span>
+                  <span className="section-index">CRICKET HEADLINES</span>
                   <h3>Latest IPL Headlines</h3>
                 </div>
                 <button type="button" className="btn-mini" onClick={() => loadIplNews(true)} disabled={newsRefreshing}>
@@ -1282,7 +1361,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
           <div className="pavilion-card-head">
             <div>
               <span className="section-index">
-                ROOM {room.roomCode} // HOST: {room.hostName || 'CREATOR'} ·{' '}
+                ROOM {room.roomCode} · HOST: {room.hostName || 'CREATOR'} ·{' '}
                 {room.allowAiBots
                   ? 'VIRTUAL BOTS: ON'
                   : `FRIENDS ONLY · NO BOTS (${room.franchises.filter((f) => f.isHuman).length} JOINED)`}
@@ -1405,6 +1484,50 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
               )}
             </div>
 
+            {/* Interactive PlayCanvas 3D Stadium Stage (WebGPU / WebGL2) */}
+            {stage3dEnabled && (() => {
+              const activeTeamObj = celebratingSale
+                ? { color: celebratingSale.teamColor, short: celebratingSale.teamShort }
+                : room.franchises.find((f) => f.short === room.highestBidder);
+              const urgentNow = !room.paused && !room.rtmPending && clockLeft > 0 && clockLeft <= 4.0;
+              const gavelStatusText = celebratingSale
+                ? `🔨 SOLD TO ${celebratingSale.teamShort}`
+                : room.paused
+                  ? 'CLOCK PAUSED'
+                  : room.rtmPending
+                    ? 'RTM HIJACK DUEL'
+                    : urgentNow
+                      ? `🚨 GOING TWICE · ${Math.ceil(clockLeft)}..`
+                      : clockLeft <= 7.0
+                        ? 'GOING ONCE...'
+                        : 'OPEN BIDDING';
+              return (
+                <Suspense fallback={<div className="pavilion-3d-fallback">Loading 3D Stadium Stage...</div>}>
+                  <PlayCanvasArena
+                    mode="live"
+                    teamColor={activeTeamObj?.color || '#fbbf24'}
+                    teamShort={activeTeamObj?.short || null}
+                    lotTitle={`Lot #${room.lotIndex + 1} · ${currentLot.name}`}
+                    gavelStatus={gavelStatusText}
+                    pulseKey={room.version || Math.round(room.currentBid * 100)}
+                    isUrgent={urgentNow}
+                    paused={room.paused}
+                    soldBurst={
+                      celebratingSale
+                        ? {
+                            key: celebratingSale.saleKey,
+                            teamColor: celebratingSale.teamColor,
+                            teamShort: celebratingSale.teamShort,
+                            playerName: celebratingSale.playerName,
+                            price: celebratingSale.price,
+                          }
+                        : null
+                    }
+                  />
+                </Suspense>
+              );
+            })()}
+
             <div
               className={`pavilion-card pavilion-spotlight-card ${
                 celebratingSale ? 'pavilion-card-celebrating' : ''
@@ -1425,9 +1548,9 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                             : room.rtmPending
                               ? 'RTM HIJACK WINDOW'
                               : isFinalSeconds
-                                ? `🚨 RED ALERT · ${Math.ceil(clockLeft)}.. GOING NOW!`
-                                : clockLeft <= 6.0
-                                  ? 'GOING ONCE...'
+                                ? `🚨 RED ALERT · ${Math.ceil(clockLeft)}.. GOING TWICE · GOING NOW!`
+                                : clockLeft <= 7.0
+                                  ? '🔨 GOING ONCE...'
                                   : `LOT ${room.lotIndex + 1}/${room.lots.length} · ${currentLot.set}`}
                       </span>
                       <strong className={`pavilion-clock ${isFinalSeconds ? 'pavilion-clock-red' : ''}`}>
@@ -1648,6 +1771,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                           roomCode: room.roomCode,
                           franchiseShort: myFranchise.short,
                           jump: false,
+                          incrementCr: bidIncrement,
                         })
                       }
                     >
@@ -1717,6 +1841,27 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
                         </button>
                       </div>
                     )}
+                  </div>
+
+                  {/* Tactile Bid Increment Step Chips */}
+                  <div className="pavilion-inc-row">
+                    <span className="pavilion-field-label">Bid Step:</span>
+                    {[
+                      { val: null, label: 'Auto (IPL)' },
+                      { val: 0.2, label: '+₹20L' },
+                      { val: 0.5, label: '+₹50L' },
+                      { val: 1.0, label: '+₹1.00 Cr' },
+                      { val: 2.0, label: '+₹2.00 Cr' },
+                    ].map((opt) => (
+                      <button
+                        key={String(opt.val)}
+                        type="button"
+                        className={`pavilion-inc-chip ${bidIncrement === opt.val ? 'pavilion-inc-active' : ''}`}
+                        onClick={() => setBidIncrement(opt.val)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
 
                   {/* Reactions & Flow Controls */}
@@ -2464,7 +2609,7 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
             <div className="pavilion-season-wrap">
               <div className="pavilion-card pavilion-season-bar">
                 <div>
-                  <span className="section-index">SEASON {room.seasonNumber} // VENUE-AWARE ENGINE</span>
+                  <span className="section-index">SEASON {room.seasonNumber} · VENUE-AWARE SIMULATOR</span>
                   <h3>Wankhede, Chepauk, Chinnaswamy, Eden &amp; Ahmedabad Physics</h3>
                 </div>
                 <div className="pavilion-top-controls">
@@ -2501,12 +2646,30 @@ export const IplAuctionPage: React.FC<IplAuctionPageProps> = ({
               </div>
 
               {room.season.finished && room.season.champion && (
-                <div className="pavilion-champion-banner">
-                  <Trophy size={18} />
-                  <strong>
-                    Season {room.seasonNumber} Champion: {room.season.champion}!
-                  </strong>
-                </div>
+                <>
+                  <div className="pavilion-champion-banner">
+                    <Trophy size={18} />
+                    <strong>
+                      Season {room.seasonNumber} Champion: {room.season.champion}!
+                    </strong>
+                  </div>
+                  {stage3dEnabled && (() => {
+                    const champObj = room.franchises.find((f) => f.short === room.season.champion);
+                    return (
+                      <Suspense fallback={null}>
+                        <PlayCanvasArena
+                          mode="champion"
+                          height={170}
+                          teamColor={champObj?.color || '#fbbf24'}
+                          teamShort={room.season.champion}
+                          lotTitle={`Season ${room.seasonNumber} Champion`}
+                          gavelStatus="🏆 CHAMPION TROPHY STAGE"
+                          pulseKey={room.seasonNumber}
+                        />
+                      </Suspense>
+                    );
+                  })()}
+                </>
               )}
 
               <div className="pavilion-grid-2">
